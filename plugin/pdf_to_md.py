@@ -2061,6 +2061,65 @@ def strip_repeated_edges(pages: list[str], edge: int = 3, min_share: float = 0.4
     return out, removed
 
 
+SENTENCE_END = re.compile(r"[.?!:;)\]\"”’»]$")
+# Starts of blocks that are not running text: headings, tables, code, markers, lists.
+_NOT_RUNNING = re.compile(r"\s*(#|\||<|```|\[PDF page|[-*+]\s|>|\(?[0-9a-zA-Z]{1,3}[.)]\s)")
+MIN_LINE_SHARE = 0.75  # a line this close to the full width may continue in the next
+
+
+def _blocks(text: str) -> list[str]:
+    """Blocks of `text` split at blank lines, except inside ``` fences."""
+    blocks, cur, in_code = [], [], False
+    for line in text.split("\n"):
+        if line.startswith("```"):
+            in_code = not in_code and line.strip() != "```"
+        if not line.strip() and not in_code:
+            if cur:
+                blocks.append("\n".join(cur))
+                cur = []
+        else:
+            cur.append(line)
+    if cur:
+        blocks.append("\n".join(cur))
+    return blocks
+
+
+def _is_running_line(block: str) -> bool:
+    return "\n" not in block and bool(block.strip()) and not _NOT_RUNNING.match(block)
+
+
+def join_split_lines(pages: list[str]) -> list[str]:
+    """Join the lines of paragraphs that were split one line per paragraph
+    (OCR text layers). A one-line paragraph continues in the next one when it
+    reaches `MIN_LINE_SHARE` of the document's usual full line and does not end
+    in a sentence end or a number, or when the next one starts in lower case.
+    A line ending in "-" joins the next without a space. Headings, tables,
+    lists, code and page markers are left alone; nothing joins across pages.
+    Documents with fewer than 50 running lines are returned unchanged."""
+    split = [_blocks(p) for p in pages]
+    lengths = sorted(len(b) for blocks in split for b in blocks
+                     if _is_running_line(b) and len(b) >= 20)
+    if len(lengths) < 50:
+        return pages
+    full = lengths[int(len(lengths) * 0.9)]
+    out = []
+    for blocks in split:
+        joined: list[str] = []
+        for b in blocks:
+            if joined and _is_running_line(joined[-1]) and _is_running_line(b):
+                a, nxt = joined[-1].rstrip(), b.lstrip()
+                if a.endswith("-") and nxt[:1].islower():
+                    joined[-1] = a + nxt
+                    continue
+                if len(a) >= MIN_LINE_SHARE * full and not a[-1:].isdigit() and (
+                        nxt[:1].islower() or nxt[:1] == "(" or not SENTENCE_END.search(a)):
+                    joined[-1] = a + " " + nxt
+                    continue
+            joined.append(b)
+        out.append("\n\n".join(joined))
+    return out
+
+
 def convert(pdf: Path, opts: Options) -> tuple[str, str, Quality, int]:
     """Return (markdown, method, quality, header/footer lines removed) from the
     first method that scores well enough, else the best-scoring one."""
@@ -2098,6 +2157,8 @@ def _convert(pdf: Path, opts: Options) -> tuple[str, str, Quality, int]:
         removed = 0
         if opts.strip_headers:
             texts, removed = strip_repeated_edges(texts)
+        if method in ("pymupdf4llm-ocr-layer", "rendered-ocr"):
+            texts = join_split_lines(texts)
         # Score the text without markers, so they can't make junk look fine.
         q = assess("\n\n".join(t.strip() for t in texts if t.strip()), len(texts))
         if opts.page_markers:

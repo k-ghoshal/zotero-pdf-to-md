@@ -9,6 +9,7 @@ doubtful ones to `_needs_review/`.
 - Reads scans with an existing OCR layer, and OCRs scans without one (needs Tesseract).
 - Scores each result; garbled text goes to `_needs_review/`.
 - Strips running headers, footers and page numbers.
+- Joins the lines of scans' OCR text into paragraphs.
 - Handles books with one PDF per chapter.
 - Installs its own Python packages on first use.
 - Runs locally. PDFs are never uploaded, moved or modified.
