@@ -872,6 +872,7 @@ PdfToMd = {
           this.getBoolPref("pageMarkers", true) ? "--page-markers" : "--no-page-markers",
           this.getBoolPref("htmlTables", false) ? "--html-tables" : "--no-html-tables",
           this.getBoolPref("repairSymbols", true) ? "--repair-symbols" : "--no-repair-symbols",
+          this.getBoolPref("textCopy", false) ? "--text-copy" : "--no-text-copy",
           "--ocr-language",
           this.getPref("ocrLanguage").trim() || "eng",
           "--progress",

@@ -25,3 +25,5 @@ pref("extensions.pdf-to-md.metadataNames", true);
 pref("extensions.pdf-to-md.keepOnTop", false);
 // Link each Markdown file to its Zotero item as an attachment.
 pref("extensions.pdf-to-md.attachMarkdown", false);
+// Also write a plain-text .txt next to each .md.
+pref("extensions.pdf-to-md.textCopy", false);

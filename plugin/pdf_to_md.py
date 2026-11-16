@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import functools
+import html
 import json
 import math
 import os
@@ -61,6 +62,8 @@ PAGE_MARKERS = True
 OCR_LANGUAGE = "eng"
 # Tables as HTML instead of Markdown (keeps merged cells). --[no-]html-tables.
 HTML_TABLES = False
+
+TEXT_COPY = False
 # Repair fonts whose symbols copy out as the wrong characters (Wingdings ☞
 # as "F", → as "à"). --[no-]repair-symbols.
 REPAIR_SYMBOLS = True
@@ -2126,6 +2129,73 @@ META_KEYS = ("title", "authors", "editors", "year", "item_type", "publication",
              "doi", "url", "zotero", "attachment")
 
 
+_HTML_TABLE = re.compile(r"<table\b.*?</table>", re.I | re.S)
+_HTML_ROW = re.compile(r"<tr\b.*?</tr>", re.I | re.S)
+_HTML_CELL = re.compile(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", re.I | re.S)
+_BREAK = re.compile(r"<br\s*/?>")
+_SPAN_TAG = re.compile(r"</?(?:sup|sub|u|mark)>")
+_BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
+_ITALIC = re.compile(r"(?<![\w\\])_(?=\S)(.+?)(?<=\S)_(?!\w)")
+_PICTURE_MARK = re.compile(r"^-----\s*(?:Start|End) of picture text\s*-----$")
+_PIPE_RULE = re.compile(r"^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$")
+
+
+def _table_to_text(table: str) -> str:
+    """Rows of an HTML table as lines, cells separated by tabs."""
+    rows = []
+    for row in _HTML_ROW.findall(table):
+        cells = [html.unescape(_inline_to_text(c)).strip() for c in _HTML_CELL.findall(row)]
+        rows.append("\t".join(cells))
+    return "\n".join(rows)
+
+
+def _inline_to_text(line: str) -> str:
+    line = _BREAK.sub(" ", line)
+    line = _SPAN_TAG.sub("", line)
+    line = _BOLD.sub(r"\1", line)
+    line = _ITALIC.sub(r"\1", line)
+    return line.replace("\\_", "_")
+
+
+def markdown_to_text(md: str) -> str:
+    """The Markdown body as plain text: no front matter, heading, emphasis or
+    HTML markup, tables as tab-separated rows, code fences dropped (their
+    content kept). A lone * is text, not markup."""
+    if md.startswith("---\n"):
+        end = md.find("\n---\n", 4)
+        if end != -1:
+            md = md[end + 5:]
+    md = re.sub(r"<!--.*?-->", "", md, flags=re.S)
+    out: list[str] = []
+    in_code = False
+    # Even pieces are Markdown, odd pieces HTML tables.
+    for n, piece in enumerate(re.split(f"({_HTML_TABLE.pattern})", md, flags=re.I | re.S)):
+        if n % 2:
+            out.append(_table_to_text(piece))
+            continue
+        for line in piece.split("\n"):
+            if line.startswith("```"):
+                # ```text opens a block; a bare ``` closes one (a stray one is dropped).
+                in_code = not in_code and line.strip() != "```"
+                continue
+            if in_code:
+                out.append(line)
+                continue
+            stripped = line.strip()
+            if _PICTURE_MARK.match(stripped) or re.fullmatch(r"(?:-{3,}|\*{3,}|_{3,})", stripped):
+                continue
+            if stripped.startswith("|"):
+                if _PIPE_RULE.match(stripped):
+                    continue
+                cells = [_inline_to_text(c.strip()) for c in stripped.strip("|").split("|")]
+                out.append("\t".join(cells))
+                continue
+            line = re.sub(r"^#{1,6}\s+", "", line)
+            line = re.sub(r"^(?:>\s?)+", "", line)
+            out.append(_inline_to_text(line))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip() + "\n"
+
+
 def frontmatter(parts: list[Part], quality: Quality, page_markers: bool,
                 meta: dict | None = None, keys: list[str] | None = None) -> str:
     # json.dumps gives valid YAML for strings (double-quoted) and lists (flow
@@ -2308,6 +2378,10 @@ def main(argv: list[str]) -> int:
                         default=REPAIR_SYMBOLS,
                         help="repair broken symbol encodings, e.g. Wingdings ☞ read as F "
                              f"(default: {REPAIR_SYMBOLS})")
+    parser.add_argument("--text-copy", action=argparse.BooleanOptionalAction,
+                        default=TEXT_COPY,
+                        help="also write a plain-text .txt next to each .md "
+                             f"(default: {TEXT_COPY})")
     parser.add_argument("--jobs", help="JSON job list written by the Zotero plugin")
     parser.add_argument("--progress", action="store_true",
                         help=f"print a '{PROGRESS_PREFIX} {{...}}' line to stderr as each job "
@@ -2369,6 +2443,9 @@ def main(argv: list[str]) -> int:
                 print(f"         {name}: existing file is {existing}", file=sys.stderr)
             rel, name = existing, str(existing.with_suffix(""))
             if not in_review and not args.overwrite:
+                if args.text_copy and (out_dir / rel).is_file() and not (out_dir / rel).with_suffix(".txt").exists():
+                    (out_dir / rel).with_suffix(".txt").write_text(
+                        markdown_to_text((out_dir / rel).read_text(encoding="utf-8")), encoding="utf-8")
                 skipped.append(name)
                 progress(i, "skipped")
                 continue
@@ -2411,6 +2488,9 @@ def main(argv: list[str]) -> int:
             out.write_text(content, encoding="utf-8")
             # Drop a stale copy from an earlier run that needed review.
             review_out.unlink(missing_ok=True)
+            review_out.with_suffix(".txt").unlink(missing_ok=True)
+            if args.text_copy:
+                out.with_suffix(".txt").write_text(markdown_to_text(content), encoding="utf-8")
             index.set_converted(keys, paths, rel)
             done.append(name)
             note = (f"  ({sum(p.quality.unreadable for p in parts)} unreadable characters)"
@@ -2420,6 +2500,8 @@ def main(argv: list[str]) -> int:
         else:
             review_out.parent.mkdir(parents=True, exist_ok=True)
             review_out.write_text(content, encoding="utf-8")
+            if args.text_copy:
+                review_out.with_suffix(".txt").write_text(markdown_to_text(content), encoding="utf-8")
             index.add(keys, paths, rel, True)
             review.append(f"{name}: {quality.reason}")
             print(f"REVIEW   {name}  [{quality.score}] {quality.reason}", file=sys.stderr)

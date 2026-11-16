@@ -132,6 +132,7 @@ page_markers: "[PDF page N] starts each page; 'printed p. X' is the number print
 | Remove repeating headers and footers | on | Strips lines repeated at the top or bottom of most pages. |
 | Overwrite Markdown files that already exist | off | When off, already converted PDFs are skipped. |
 | Attach the Markdown file to its Zotero item | off | Adds each file to its item as a linked file, titled "Markdown" (or the chapter name; "(needs review)" for files in `_needs_review/`). Zotero indexes it for search. Files that move between the output folder and `_needs_review/` keep their attachment. |
+| Also save a plain-text copy (.txt) | off | Writes `Name.txt` next to each `Name.md` (and in `_needs_review/` for files that need review): no front matter or Markdown/HTML markup, tables as tab-separated rows, page markers kept if on. Already converted files get their `.txt` on the next run, without reconverting. |
 | Handling items with several PDFs | Subfolder | Subfolder, no subfolder, or merge into one file. |
 
 **Advanced:**
