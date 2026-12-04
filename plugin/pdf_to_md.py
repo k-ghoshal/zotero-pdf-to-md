@@ -88,6 +88,13 @@ class Quality:
     unreadable: int = 0  # characters that are U+FFFD, private-use or control codes
 
 
+# Chinese, Japanese and Korean characters, and their punctuation: written
+# without spaces between words.
+CJK_LETTERS = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f"
+_CJK = re.compile(f"[{CJK_LETTERS}]")
+_CJK_OR_PUNCT = re.compile(f"[{CJK_LETTERS}\\u3000-\\u303f\\uff00-\\uff65]")
+
+
 def assess(text: str, n_pages: int) -> Quality:
     """Heuristic text-quality score. IPA and other non-ASCII letters count as
     letters (str.isalpha), so phonetic transcription isn't penalised."""
@@ -108,7 +115,10 @@ def assess(text: str, n_pages: int) -> Quality:
 
     tokens = re.findall(r"\S+", body)
     words = [t.strip(".,;:!?\"'“”‘’") for t in tokens]
-    words = [w for w in words if w]
+    # CJK text has no spaces or vowels to test: its characters count as words
+    # by their share of the text, and the tests below see only the rest.
+    cjk = len(_CJK.findall(stripped)) / n
+    words = [w for w in words if w and not _CJK.search(w)]
     wordlike = sum(
         1 for w in words
         if w.isalpha() and len(w) <= 25 and re.search(r"[aeiouyAEIOUYɐ-ʯ]", w)
@@ -116,7 +126,8 @@ def assess(text: str, n_pages: int) -> Quality:
     # Text extracted without spaces gives very long "words".
     avg_len = sum(map(len, words)) / max(len(words), 1)
 
-    score = min(alpha / 0.75, 1.0) * 0.4 + min(wordlike / 0.6, 1.0) * 0.6
+    real_words = cjk + (1 - cjk) * min(wordlike / 0.6, 1.0)
+    score = min(alpha / 0.75, 1.0) * 0.4 + real_words * 0.6
     reason = ""
     if cid > 20 or bad / n > 0.02:
         score *= 0.3
@@ -2061,7 +2072,7 @@ def strip_repeated_edges(pages: list[str], edge: int = 3, min_share: float = 0.4
     return out, removed
 
 
-SENTENCE_END = re.compile(r"[.?!:;)\]\"”’»]$")
+SENTENCE_END = re.compile(r"[.?!:;)\]\"”’»。．！？：；」』）]$")
 # Starts of blocks that are not running text: headings, tables, code, markers, lists.
 _NOT_RUNNING = re.compile(r"\s*(#|\||<|```|\[PDF page|[-*+]\s|>|\(?[0-9a-zA-Z]{1,3}[.)]\s)")
 MIN_LINE_SHARE = 0.75  # a line this close to the full width may continue in the next
@@ -2113,7 +2124,8 @@ def join_split_lines(pages: list[str]) -> list[str]:
                     continue
                 if len(a) >= MIN_LINE_SHARE * full and not a[-1:].isdigit() and (
                         nxt[:1].islower() or nxt[:1] == "(" or not SENTENCE_END.search(a)):
-                    joined[-1] = a + " " + nxt
+                    cjk = _CJK_OR_PUNCT.match(a[-1:]) and _CJK_OR_PUNCT.match(nxt[:1])
+                    joined[-1] = a + ("" if cjk else " ") + nxt
                     continue
             joined.append(b)
         out.append("\n\n".join(joined))
