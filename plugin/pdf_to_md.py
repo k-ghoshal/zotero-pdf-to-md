@@ -1805,16 +1805,44 @@ def _numbered(chunks: list[dict]) -> list[tuple[int, str]]:
     return out
 
 
+def text_layer_pages(doc: "pymupdf.Document", min_chars: int = 150,
+                     min_cover: float = 0.85, max_junk: float = 0.01) -> list[int]:
+    """Page indexes with a full-page picture over a text layer that is long
+    enough and readable: scans that already carry their text."""
+    pages = []
+    for page in doc:
+        area = page.rect.width * page.rect.height
+        if not any(pymupdf.Rect(i["bbox"]).intersect(page.rect).get_area() >= min_cover * area
+                   for i in page.get_image_info()):
+            continue
+        text = "".join(page.get_text(flags=0).split())
+        if len(text) >= min_chars and sum(_is_junk(c) for c in text) <= max_junk * len(text):
+            pages.append(page.number)
+    return pages
+
+
 def with_pymupdf4llm(pdf: Path, opts: Options, **ocr) -> list[tuple[int, str]]:
-    """`ocr`: extra OCR options for pymupdf4llm (force_ocr, ocr_dpi)."""
+    """`ocr`: extra OCR options for pymupdf4llm (force_ocr, ocr_dpi).
+    Pages from `text_layer_pages` are read without OCR (pymupdf4llm would
+    OCR the picture and keep the text layer too, so every line came out twice)."""
     import pymupdf4llm
+    from pymupdf4llm.helpers.document_layout import OCRMode
 
     check_password(pdf)
     kwargs = {"page_chunks": True, "show_progress": False, "ocr_language": opts.ocr_language, **ocr}
     if opts.html_tables:
         kwargs["table_output"] = "html"
-    chunks = pymupdf4llm.to_markdown(str(pdf), **kwargs)
     with pymupdf.open(pdf) as doc:
+        own_text = [] if ocr else text_layer_pages(doc)
+        rest = [n for n in range(doc.page_count) if n not in set(own_text)]
+        by_page: dict[int, dict] = {}
+        for pages, extra in ((own_text, {"use_ocr": OCRMode.NEVER}), (rest, {})):
+            if not pages:
+                continue
+            part = {"pages": pages} if len(pages) < doc.page_count else {}
+            for n, chunk in zip(pages, pymupdf4llm.to_markdown(str(pdf), **kwargs, **part, **extra)):
+                by_page[n] = chunk
+        chunks = [by_page[n] for n in sorted(by_page)]
         for chunk, (n, _) in zip(chunks, _numbered(chunks)):
             chunk["text"] = restore_formula_text(doc[n - 1], chunk)
     return _numbered(chunks)
