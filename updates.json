@@ -78,6 +78,17 @@
               "strict_max_version": "10.*"
             }
           }
+        },
+        {
+          "version": "1.9.2",
+          "update_link": "https://github.com/k-ghoshal/zotero-pdf-to-md/releases/download/v1.9.2/pdf-to-md.xpi",
+          "update_hash": "sha256:2aec40aa9e24c4acac0962cdf841bb47f6f443f916be066343acaaaa81b29b6e",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "9.0",
+              "strict_max_version": "10.*"
+            }
+          }
         }
       ]
     }
